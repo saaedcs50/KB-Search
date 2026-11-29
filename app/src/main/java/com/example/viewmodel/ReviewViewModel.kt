@@ -78,7 +78,10 @@ class ReviewViewModel(private val container: AppContainer) : ViewModel() {
 
     private suspend fun resolveCitationsForItems(items: List<TopicReviewItemEntity>) {
         val allIds = items.flatMap { CsvJsonlUtils.jsonToStringList(it.citedSegmentIdsJson) }.distinct()
-        if (allIds.isEmpty()) return
+        if (allIds.isEmpty()) {
+            _resolvedCitedSegments.value = emptyMap()
+            return
+        }
         val kbs = kbDao.getAll()
         val resolved = container.sqliteEngine.resolveSegmentsAcrossKbs(kbs, allIds)
         _resolvedCitedSegments.value = resolved
