@@ -88,6 +88,7 @@ fun TopicReviewScreen(
     val resolvedSegments by reviewVm.resolvedCitedSegments.collectAsStateWithLifecycle()
 
     var pendingCsv by remember { mutableStateOf<String?>(null) }
+    var selectedScope by remember { mutableStateOf("seerah") }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -177,15 +178,48 @@ fun TopicReviewScreen(
                 }
             }
         } else {
-            val doneCount = items.count { it.decision.isNotBlank() }
+            val hasSeerah = items.any { it.scope == "seerah" || it.scope.isBlank() }
+            val hasPolitical = items.any { it.scope == "supplemental_political" }
+            val effectiveScope = if (selectedScope == "seerah" && !hasSeerah && hasPolitical) {
+                "supplemental_political"
+            } else selectedScope
+            val visibleItems = remember(items, effectiveScope) {
+                when (effectiveScope) {
+                    "seerah" -> items.filter { it.scope == "seerah" || it.scope.isBlank() }
+                    "supplemental_political" -> items.filter { it.scope == "supplemental_political" }
+                    else -> items
+                }
+            }
+            val doneCount = visibleItems.count { it.decision.isNotBlank() }
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = effectiveScope == "seerah",
+                        onClick = { selectedScope = "seerah" },
+                        label = { Text("السيرة (" + items.count { it.scope == "seerah" || it.scope.isBlank() } + ")") }
+                    )
+                    FilterChip(
+                        selected = effectiveScope == "supplemental_political",
+                        onClick = { selectedScope = "supplemental_political" },
+                        label = { Text("سياسي إضافي (" + items.count { it.scope == "supplemental_political" } + ")") }
+                    )
+                    FilterChip(
+                        selected = effectiveScope == "all",
+                        onClick = { selectedScope = "all" },
+                        label = { Text("الكل (" + items.size + ")") }
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = strings.reviewedProgress(doneCount, items.size),
+                        text = strings.reviewedProgress(doneCount, visibleItems.size),
                         style = MaterialTheme.typography.labelLarge,
                         color = cs.primary
                     )
@@ -205,7 +239,7 @@ fun TopicReviewScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 LinearProgressIndicator(
-                    progress = { if (items.isEmpty()) 0f else doneCount.toFloat() / items.size },
+                    progress = { if (visibleItems.isEmpty()) 0f else doneCount.toFloat() / visibleItems.size },
                     modifier = Modifier.fillMaxWidth(),
                     color = cs.primary
                 )
@@ -215,7 +249,16 @@ fun TopicReviewScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                items(items, key = { it.id }) { topic ->
+                if (visibleItems.isEmpty()) {
+                    item {
+                        Text(
+                            text = "لا توجد موضوعات في هذا التصنيف.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                }
+                items(visibleItems, key = { it.id }) { topic ->
                     TopicReviewCard(
                         item = topic,
                         resolvedSegments = resolvedSegments,
@@ -262,8 +305,8 @@ private fun TopicReviewCard(
                 for (i in 0 until arr.length()) {
                     val o = arr.optJSONObject(i) ?: continue
                     val sid = o.optString("segment_id").ifBlank { o.optString("id") }
-                    val txt = o.optString("text_original").ifBlank { o.optString("text") }
-                    val ts = o.optString("start_timestamp").ifBlank { o.optString("start_sec") }
+                    val txt = o.optString("text_original").ifBlank { o.optString("quote_original") }.ifBlank { o.optString("text") }
+                    val ts = o.optString("timestamp").ifBlank { o.optString("start_timestamp") }.ifBlank { o.optString("start_seconds") }.ifBlank { o.optString("start_sec") }
                     val url = o.optString("youtube_timestamp_url").ifBlank { o.optString("youtube_url") }
                     if (sid.isNotBlank()) put(sid, Triple(txt, ts, url))
                 }
@@ -283,12 +326,19 @@ private fun TopicReviewCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = item.topicId,
-                    fontFamily = JetBrainsMonoFamily,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = if (item.cluster >= 0) "${item.topicId} · C${item.cluster}" else item.topicId,
+                        fontFamily = JetBrainsMonoFamily,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant
+                    )
+                    Text(
+                        text = if (item.scope == "supplemental_political") "سياسي إضافي" else "السيرة",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (item.scope == "supplemental_political") StatusWarn else cs.primary
+                    )
+                }
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = badgeColor.copy(alpha = 0.18f),
@@ -303,6 +353,18 @@ private fun TopicReviewCard(
                 }
             }
 
+            if (item.statusReason.isNotBlank()) {
+                Text(item.statusReason, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+            }
+            if (item.lowConfidence) {
+                Text("تنبيه: موضوع منخفض الثقة — يحتاج مراجعة أوسع", style = MaterialTheme.typography.labelSmall, color = StatusWarn)
+            }
+            val duplicateIds = remember(item.possibleDuplicateWithJson) {
+                CsvJsonlUtils.jsonToStringList(item.possibleDuplicateWithJson)
+            }
+            if (duplicateIds.isNotEmpty()) {
+                Text("تشابه محتمل مع: " + duplicateIds.joinToString("، "), style = MaterialTheme.typography.bodySmall, color = StatusWarn)
+            }
             if (item.title.isNotBlank()) {
                 Text(item.title, style = MaterialTheme.typography.titleLarge, color = cs.onSurface)
             }
@@ -314,6 +376,12 @@ private fun TopicReviewCard(
             }
             if (item.hook.isNotBlank()) {
                 TopicFieldBlock(strings.hookLabel, item.hook)
+            }
+            if (item.editorialAngle.isNotBlank()) {
+                TopicFieldBlock("زاوية المعالجة", item.editorialAngle)
+            }
+            if (item.reelValue.isNotBlank()) {
+                TopicFieldBlock("قيمة الريل", item.reelValue)
             }
 
             if (citedIds.isNotEmpty()) {
