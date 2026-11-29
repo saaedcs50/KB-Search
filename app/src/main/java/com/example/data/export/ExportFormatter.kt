@@ -99,15 +99,35 @@ object ExportFormatter {
     }
 
     /**
-     * Topic Review export: exact required columns `topic_id,decision,note`.
+     * Round-trippable Topic Review export retaining scope, auto-status and cited Segment IDs.
      */
     fun topicDecisionsToCsv(items: List<TopicReviewItemEntity>): String {
         val sb = StringBuilder()
-        sb.append("topic_id,decision,note\n")
+        val headers = listOf(
+            "topic_id", "cluster", "title", "auto_status", "status_reason", "scope",
+            "low_confidence", "possible_duplicate_with", "editorial_angle", "reel_value",
+            "unique_segment_ids", "human_decision", "human_note"
+        )
+        sb.append(CsvJsonlUtils.writeCsvLine(headers)).append("\n")
         for (item in items) {
+            val ids = CsvJsonlUtils.jsonToStringList(item.citedSegmentIdsJson)
             sb.append(
                 CsvJsonlUtils.writeCsvLine(
-                    listOf(item.topicId, item.decision, item.reviewerNote)
+                    listOf(
+                        item.topicId,
+                        item.cluster.toString(),
+                        item.title,
+                        item.sourceStatus,
+                        item.statusReason,
+                        item.scope,
+                        item.lowConfidence.toString(),
+                        item.possibleDuplicateWithJson,
+                        item.editorialAngle,
+                        item.reelValue,
+                        CsvJsonlUtils.stringListToJson(ids),
+                        item.decision,
+                        item.reviewerNote
+                    )
                 )
             ).append("\n")
         }

@@ -121,3 +121,12 @@ The app ships with `app/src/main/assets/sample_seerah_kb.sqlite` pre-loaded auto
 - [ ] Switch Language between Arabic (RTL) and English (LTR), switch Theme between OLED Dark and Light, and adjust Transcript Font Size.
 - [ ] Open **Stats & History** → verify counts, tap a previous search query to re-run, test **Clear history**.
 - [ ] Enable **Semantic & Hybrid Search** flag in Settings → attach `.npy` float16 + metadata JSON/CSV on a KB and test Dense / Hybrid RRF search.
+
+
+## Importing Seerah Closeout v1.0.0 Review Files
+
+In Topic Review, import `topics/topic_review_master.jsonl` for the 150 Seerah candidates. Import `supplemental_political/supplemental_topics.jsonl` separately for the two political topics. The combined `topics_human_review/review_decisions.csv` is also supported; its `scope` field is retained and the screen provides separate Seerah, Political, and All filters.
+
+The importer reads `auto_status`, `scope`, `cluster`, `unique_segment_ids`, `references`, `status_reason`, `low_confidence`, `possible_duplicate_with`, `editorial_angle`, `reel_value`, `human_decision`, and `human_note`. Reference quotes, timestamps, video IDs, and YouTube links are preserved as inline fallbacks while Segment IDs are resolved against locally imported knowledge bases.
+
+Topic-decision CSV exports retain scope, original status, and cited Segment IDs for round-trip import. Room schema migration 1→2 preserves existing decisions, notes, favorites, collections, and script items; destructive migration is disabled.

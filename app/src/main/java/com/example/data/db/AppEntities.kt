@@ -1,5 +1,6 @@
 package com.example.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -103,7 +104,14 @@ data class TopicReviewItemEntity(
     val citedSegmentIdsJson: String, // JSON array of segment_ids
     val citedInlineJson: String = "", // Optional fallback JSON if segments embedded in file
     val decision: String = "", // "", "approve", "needs_edit", "reject"
-    val reviewerNote: String = ""
+    val reviewerNote: String = "",
+    @ColumnInfo(defaultValue = "'seerah'") val scope: String = "seerah",
+    @ColumnInfo(defaultValue = "-1") val cluster: Int = -1,
+    @ColumnInfo(defaultValue = "''") val statusReason: String = "",
+    @ColumnInfo(defaultValue = "0") val lowConfidence: Boolean = false,
+    @ColumnInfo(defaultValue = "'[]'") val possibleDuplicateWithJson: String = "[]",
+    @ColumnInfo(defaultValue = "''") val editorialAngle: String = "",
+    @ColumnInfo(defaultValue = "''") val reelValue: String = ""
 )
 
 @Entity(tableName = "gold_set_sessions")
