@@ -1,7 +1,7 @@
 name: Android Debug Build
 
 concurrency:
-  group: android-build-${{ github.ref }}
+  group: android-build-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 on:
