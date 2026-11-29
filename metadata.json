@@ -1,0 +1,6 @@
+{
+  "name": "KB Search",
+  "description": "Offline Arabic (Egyptian dialect) SQLite FTS5 knowledge-base search, video browser, research collections, script outline builder, and review workbench.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
