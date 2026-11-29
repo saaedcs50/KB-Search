@@ -180,9 +180,11 @@ fun TopicReviewScreen(
         } else {
             val hasSeerah = items.any { it.scope == "seerah" || it.scope.isBlank() }
             val hasPolitical = items.any { it.scope == "supplemental_political" }
-            val effectiveScope = if (selectedScope == "seerah" && !hasSeerah && hasPolitical) {
-                "supplemental_political"
-            } else selectedScope
+            val effectiveScope = when {
+                selectedScope == "seerah" && !hasSeerah && hasPolitical -> "supplemental_political"
+                selectedScope == "supplemental_political" && hasSeerah && !hasPolitical -> "seerah"
+                else -> selectedScope
+            }
             val visibleItems = remember(items, effectiveScope) {
                 when (effectiveScope) {
                     "seerah" -> items.filter { it.scope == "seerah" || it.scope.isBlank() }
@@ -293,6 +295,7 @@ private fun TopicReviewCard(
     val (badgeLabel, badgeColor) = when {
         statusLower.contains("ready") || statusLower.contains("approve") -> strings.statusReady to StatusApprove
         statusLower.contains("reject") -> strings.statusRejected to StatusReject
+        statusLower.contains("needs_review") || statusLower.contains("needs review") -> strings.statusNeedsReview to StatusWarn
         else -> (item.sourceStatus.ifBlank { strings.statusNeedsReview }) to StatusWarn
     }
 
