@@ -593,7 +593,7 @@ class KbImporter(
     }
 
     private fun extractSegIdsFromJson(obj: JSONObject): List<String> {
-        val raw = obj.opt("segment_ids") ?: obj.opt("segments") ?: return emptyList()
+        val raw = obj.opt("segment_ids_json") ?: obj.opt("segment_ids") ?: obj.opt("segments") ?: return emptyList()
         if (raw is JSONArray) {
             return buildList {
                 for (i in 0 until raw.length()) {

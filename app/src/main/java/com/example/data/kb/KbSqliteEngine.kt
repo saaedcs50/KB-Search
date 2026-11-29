@@ -1,6 +1,7 @@
 package com.example.data.kb
 
 import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import com.example.core.ArabicNormalizer
@@ -17,9 +18,9 @@ import java.util.Locale
  *
  * Strictly read-only on imported KB files. Never alters `text_original` and never invents end timestamps.
  */
-class KbSqliteEngine {
-
-    private val driver = BundledSQLiteDriver()
+class KbSqliteEngine(
+    private val driver: SQLiteDriver = BundledSQLiteDriver()
+) {
 
     private inline fun <T> withConnection(filePath: String, block: (SQLiteConnection) -> T): T {
         val conn = driver.open(filePath)
@@ -246,7 +247,7 @@ class KbSqliteEngine {
         }
     }
 
-    private data class RawFtsRow(
+    internal data class RawFtsRow(
         val rowId: Long,
         val bm25Rank: Double,
         val columns: Map<String, String>
@@ -297,7 +298,7 @@ class KbSqliteEngine {
         return clauses.distinct().joinToString(op)
     }
 
-    private fun expandChunkHits(
+    internal fun expandChunkHits(
         conn: SQLiteConnection,
         kb: KnowledgeBaseEntity,
         ftsHits: List<RawFtsRow>,
@@ -308,14 +309,15 @@ class KbSqliteEngine {
         val videoTitleMap = loadVideoTitles(conn, videosTable)
         val chunkCols = chunksTable?.let { getTableColumns(conn, it) }.orEmpty()
         val chunkIdCol = pickColumn(chunkCols, listOf("chunk_id", "id"))
-        val chunkSegIdsCol = pickColumn(chunkCols, listOf("segment_ids", "segments", "seg_ids"))
+        val chunkSegIdsCol = pickColumn(chunkCols, listOf("segment_ids_json", "segment_ids", "segments", "seg_ids"))
 
         val segCols = getTableColumns(conn, segmentsTable)
         val segIdCol = pickColumn(segCols, listOf("segment_id", "id")) ?: return buildGenericFtsResults(kb, ftsHits)
         val segVideoCol = pickColumn(segCols, listOf("video_id", "vid"))
         val segTextCol = pickColumn(segCols, listOf("text_original", "original_text", "text", "transcript"))
             ?: return buildGenericFtsResults(kb, ftsHits)
-        val segStartCol = pickColumn(segCols, listOf("start_sec", "start_seconds", "start_time", "start_timestamp", "start", "timestamp"))
+        val segStartCol = pickColumn(segCols, listOf("start_seconds", "start_sec", "start_time", "start_timestamp", "start", "timestamp"))
+        val segTimestampLabelCol = pickColumn(segCols, listOf("timestamp", "start_timestamp"))
         val segUrlCol = pickColumn(segCols, listOf("youtube_timestamp_url", "youtube_url", "timestamp_url", "url"))
 
         // Collect all chunk_ids -> segment_ids in rank order
@@ -329,7 +331,12 @@ class KbSqliteEngine {
                 ?: hit.rowId.toString()
 
             var segIds = hit.columns.entries
-                .firstOrNull { it.key.equals("segment_ids", ignoreCase = true) }?.value
+                .firstOrNull {
+                    it.key.equals("segment_ids_json", ignoreCase = true) ||
+                        it.key.equals("segment_ids", ignoreCase = true) ||
+                        it.key.equals("segments", ignoreCase = true) ||
+                        it.key.equals("seg_ids", ignoreCase = true)
+                }?.value
                 ?.let { CsvJsonlUtils.parseStringList(it) }
                 .orEmpty()
 
@@ -360,6 +367,7 @@ class KbSqliteEngine {
             segVideoCol = segVideoCol,
             segTextCol = segTextCol,
             segStartCol = segStartCol,
+            segTimestampLabelCol = segTimestampLabelCol,
             segUrlCol = segUrlCol,
             ids = allSegIds.toList()
         )
@@ -403,7 +411,8 @@ class KbSqliteEngine {
         val segVideoCol = pickColumn(segCols, listOf("video_id", "vid"))
         val segTextCol = pickColumn(segCols, listOf("text_original", "original_text", "text", "transcript"))
             ?: return buildGenericFtsResults(kb, ftsHits)
-        val segStartCol = pickColumn(segCols, listOf("start_sec", "start_seconds", "start_time", "start_timestamp", "start", "timestamp"))
+        val segStartCol = pickColumn(segCols, listOf("start_seconds", "start_sec", "start_time", "start_timestamp", "start", "timestamp"))
+        val segTimestampLabelCol = pickColumn(segCols, listOf("timestamp", "start_timestamp"))
         val segUrlCol = pickColumn(segCols, listOf("youtube_timestamp_url", "youtube_url", "timestamp_url", "url"))
 
         val ids = ftsHits.mapNotNull { hit ->
@@ -418,6 +427,7 @@ class KbSqliteEngine {
             segVideoCol = segVideoCol,
             segTextCol = segTextCol,
             segStartCol = segStartCol,
+            segTimestampLabelCol = segTimestampLabelCol,
             segUrlCol = segUrlCol,
             ids = ids
         )
@@ -488,6 +498,7 @@ class KbSqliteEngine {
         segVideoCol: String?,
         segTextCol: String,
         segStartCol: String?,
+        segTimestampLabelCol: String?,
         segUrlCol: String?,
         ids: List<String>
     ): Map<String, RawSegmentRow> {
@@ -499,6 +510,7 @@ class KbSqliteEngine {
             add(quoteIdent(segTextCol))
             add(if (segStartCol != null) "CAST(${quoteIdent(segStartCol)} AS TEXT)" else "''")
             add(if (segUrlCol != null) quoteIdent(segUrlCol) else "''")
+            add(if (segTimestampLabelCol != null) "CAST(${quoteIdent(segTimestampLabelCol)} AS TEXT)" else "''")
         }.joinToString(", ")
 
         // Batch in chunks of 200 to stay well below SQLite's bind parameter limit
@@ -511,14 +523,19 @@ class KbSqliteEngine {
                     val sid = stmt.getTextOrEmpty(0)
                     val vid = stmt.getTextOrEmpty(1)
                     val txt = stmt.getTextOrEmpty(2)
-                    val rawTs = stmt.getTextOrEmpty(3)
+                    val rawStart = stmt.getTextOrEmpty(3)
                     val url = stmt.getTextOrEmpty(4)
-                    val sec = CsvJsonlUtils.parseStartSeconds(rawTs)
+                    val explicitTs = stmt.getTextOrEmpty(5).trim()
+                    val sec = CsvJsonlUtils.parseStartSeconds(rawStart)
+                        ?: CsvJsonlUtils.parseStartSeconds(explicitTs)
+                    val displayTs = explicitTs.ifBlank {
+                        CsvJsonlUtils.formatStartTimestamp(rawStart, sec)
+                    }
                     result[sid] = RawSegmentRow(
                         segmentId = sid,
                         videoId = vid,
                         textOriginal = txt,
-                        startTimestampRaw = CsvJsonlUtils.formatStartTimestamp(rawTs, sec),
+                        startTimestampRaw = displayTs,
                         startSeconds = sec,
                         youtubeUrl = url
                     )
@@ -617,15 +634,17 @@ class KbSqliteEngine {
                 val segVideoCol = pickColumn(segCols, listOf("video_id", "vid")) ?: return@withContext emptyList()
                 val segTextCol = pickColumn(segCols, listOf("text_original", "original_text", "text", "transcript"))
                     ?: return@withContext emptyList()
-                val segStartCol = pickColumn(segCols, listOf("start_sec", "start_seconds", "start_time", "start_timestamp", "start", "timestamp"))
+                val segStartCol = pickColumn(segCols, listOf("start_seconds", "start_sec", "start_time", "start_timestamp", "start", "timestamp"))
+                val segTimestampLabelCol = pickColumn(segCols, listOf("timestamp", "start_timestamp"))
                 val segUrlCol = pickColumn(segCols, listOf("youtube_timestamp_url", "youtube_url", "timestamp_url", "url"))
 
                 val startExpr = if (segStartCol != null) "CAST(${quoteIdent(segStartCol)} AS TEXT)" else "''"
                 val urlExpr = if (segUrlCol != null) quoteIdent(segUrlCol) else "''"
+                val tsLabelExpr = if (segTimestampLabelCol != null) "CAST(${quoteIdent(segTimestampLabelCol)} AS TEXT)" else "''"
                 val orderExpr = if (segStartCol != null) "ORDER BY CAST(${quoteIdent(segStartCol)} AS REAL) ASC" else ""
 
                 val sql = """
-                    SELECT ${quoteIdent(segIdCol)}, ${quoteIdent(segTextCol)}, $startExpr, $urlExpr
+                    SELECT ${quoteIdent(segIdCol)}, ${quoteIdent(segTextCol)}, $startExpr, $urlExpr, $tsLabelExpr
                     FROM ${quoteIdent(segmentsTable)}
                     WHERE ${quoteIdent(segVideoCol)} = ?
                     $orderExpr
@@ -635,8 +654,13 @@ class KbSqliteEngine {
                 conn.useStatement(sql) { stmt ->
                     stmt.bindText(1, video.videoId)
                     while (stmt.step()) {
-                        val rawTs = stmt.getTextOrEmpty(2)
-                        val sec = CsvJsonlUtils.parseStartSeconds(rawTs)
+                        val rawStart = stmt.getTextOrEmpty(2)
+                        val explicitTs = stmt.getTextOrEmpty(4).trim()
+                        val sec = CsvJsonlUtils.parseStartSeconds(rawStart)
+                            ?: CsvJsonlUtils.parseStartSeconds(explicitTs)
+                        val displayTs = explicitTs.ifBlank {
+                            CsvJsonlUtils.formatStartTimestamp(rawStart, sec)
+                        }
                         items.add(
                             SearchResultSegment(
                                 kbId = kb.id,
@@ -646,7 +670,7 @@ class KbSqliteEngine {
                                 videoId = video.videoId,
                                 videoTitle = video.title,
                                 textOriginal = stmt.getTextOrEmpty(1),
-                                startTimestampRaw = CsvJsonlUtils.formatStartTimestamp(rawTs, sec),
+                                startTimestampRaw = displayTs,
                                 startSeconds = sec,
                                 youtubeUrl = stmt.getTextOrEmpty(3),
                                 score = 0.0,
@@ -686,10 +710,11 @@ class KbSqliteEngine {
                     val segIdCol = pickColumn(segCols, listOf("segment_id", "id")) ?: return@withConnection
                     val segVideoCol = pickColumn(segCols, listOf("video_id", "vid"))
                     val segTextCol = pickColumn(segCols, listOf("text_original", "original_text", "text", "transcript")) ?: return@withConnection
-                    val segStartCol = pickColumn(segCols, listOf("start_sec", "start_seconds", "start_time", "start_timestamp", "start", "timestamp"))
+                    val segStartCol = pickColumn(segCols, listOf("start_seconds", "start_sec", "start_time", "start_timestamp", "start", "timestamp"))
+                    val segTimestampLabelCol = pickColumn(segCols, listOf("timestamp", "start_timestamp"))
                     val segUrlCol = pickColumn(segCols, listOf("youtube_timestamp_url", "youtube_url", "timestamp_url", "url"))
 
-                    val rows = fetchSegmentsByIds(conn, segmentsTable, segIdCol, segVideoCol, segTextCol, segStartCol, segUrlCol, remaining)
+                    val rows = fetchSegmentsByIds(conn, segmentsTable, segIdCol, segVideoCol, segTextCol, segStartCol, segTimestampLabelCol, segUrlCol, remaining)
                     for ((sid, raw) in rows) {
                         found[sid] = SearchResultSegment(
                             kbId = kb.id,
@@ -733,13 +758,14 @@ class KbSqliteEngine {
             val videoTitles = loadVideoTitles(conn, videosTable)
             val cCols = getTableColumns(conn, chunksTable)
             val cIdCol = pickColumn(cCols, listOf("chunk_id", "id")) ?: return@withContext emptyList()
-            val cSegIdsCol = pickColumn(cCols, listOf("segment_ids", "segments", "seg_ids")) ?: return@withContext emptyList()
+            val cSegIdsCol = pickColumn(cCols, listOf("segment_ids_json", "segment_ids", "segments", "seg_ids")) ?: return@withContext emptyList()
 
             val sCols = getTableColumns(conn, segmentsTable)
             val sIdCol = pickColumn(sCols, listOf("segment_id", "id")) ?: return@withContext emptyList()
             val sVidCol = pickColumn(sCols, listOf("video_id", "vid"))
             val sTxtCol = pickColumn(sCols, listOf("text_original", "original_text", "text", "transcript")) ?: return@withContext emptyList()
-            val sStartCol = pickColumn(sCols, listOf("start_sec", "start_seconds", "start_time", "start_timestamp", "start", "timestamp"))
+            val sStartCol = pickColumn(sCols, listOf("start_seconds", "start_sec", "start_time", "start_timestamp", "start", "timestamp"))
+            val sTimestampLabelCol = pickColumn(sCols, listOf("timestamp", "start_timestamp"))
             val sUrlCol = pickColumn(sCols, listOf("youtube_timestamp_url", "youtube_url", "timestamp_url", "url"))
 
             val chunkSegMap = LinkedHashMap<String, Pair<Double, List<String>>>()
@@ -757,7 +783,7 @@ class KbSqliteEngine {
                 }
             }
 
-            val segRows = fetchSegmentsByIds(conn, segmentsTable, sIdCol, sVidCol, sTxtCol, sStartCol, sUrlCol, allSegIds.toList())
+            val segRows = fetchSegmentsByIds(conn, segmentsTable, sIdCol, sVidCol, sTxtCol, sStartCol, sTimestampLabelCol, sUrlCol, allSegIds.toList())
             val deduped = LinkedHashMap<String, SearchResultSegment>()
             for ((chunkId, pair) in chunkSegMap) {
                 val (score, sids) = pair

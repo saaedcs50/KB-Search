@@ -23,14 +23,15 @@ CREATE TABLE segments (
     segment_id TEXT PRIMARY KEY,
     video_id TEXT NOT NULL,
     text_original TEXT NOT NULL,       -- Displayed verbatim (never modified)
-    start_sec INTEGER,                 -- Or start_time / start_timestamp (exact start only; no end timestamp invented)
+    start_seconds REAL,                -- Also accepts start_sec / start_time / start_timestamp / start
+    timestamp TEXT,                    -- Optional formatted start timestamp (exact start only; no end timestamp invented)
     youtube_timestamp_url TEXT
 );
 
 CREATE TABLE retrieval_chunks (
     chunk_id TEXT PRIMARY KEY,
     video_id TEXT NOT NULL,
-    segment_ids TEXT NOT NULL,         -- JSON array '["seg_1","seg_2"]' or comma-separated
+    segment_ids_json TEXT NOT NULL,    -- Also accepts segment_ids / segments / seg_ids (JSON array '["seg_1","seg_2"]' or CSV)
     search_text TEXT NOT NULL          -- Normalized Arabic text for retrieval
 );
 
