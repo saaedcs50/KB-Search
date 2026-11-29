@@ -30,7 +30,7 @@ object TopicReviewParser {
             return ""
         }
         return table.rows.mapIndexedNotNull { index, row ->
-            val topicId = cell(row, "topic_id", "id").ifBlank { "topic_\${index + 1}" }
+            val topicId = cell(row, "topic_id", "id").ifBlank { "topic_" + (index + 1) }
             val title = cell(row, "title", "topic_title", "name")
             if (topicId.isBlank() && title.isBlank()) return@mapIndexedNotNull null
             val ids = CsvJsonlUtils.parseStringList(
@@ -75,7 +75,7 @@ object TopicReviewParser {
             }
         }
         return objects.mapIndexed { index, obj ->
-            val topicId = firstText(obj, "topic_id", "id").ifBlank { "topic_\${index + 1}" }
+            val topicId = firstText(obj, "topic_id", "id").ifBlank { "topic_" + (index + 1) }
             val ids = linkedSetOf<String>()
             val inline = JSONArray()
             collectIds(obj.opt("unique_segment_ids"), ids, inline)
