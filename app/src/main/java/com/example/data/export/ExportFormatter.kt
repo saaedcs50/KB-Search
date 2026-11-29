@@ -104,7 +104,8 @@ object ExportFormatter {
     fun topicDecisionsToCsv(items: List<TopicReviewItemEntity>): String {
         val sb = StringBuilder()
         val headers = listOf(
-            "topic_id", "cluster", "title", "auto_status", "scope",
+            "topic_id", "cluster", "title", "auto_status", "status_reason", "scope",
+            "low_confidence", "possible_duplicate_with", "editorial_angle", "reel_value",
             "unique_segment_ids", "human_decision", "human_note"
         )
         sb.append(CsvJsonlUtils.writeCsvLine(headers)).append("\n")
@@ -117,7 +118,12 @@ object ExportFormatter {
                         item.cluster.toString(),
                         item.title,
                         item.sourceStatus,
+                        item.statusReason,
                         item.scope,
+                        item.lowConfidence.toString(),
+                        item.possibleDuplicateWithJson,
+                        item.editorialAngle,
+                        item.reelValue,
                         CsvJsonlUtils.stringListToJson(ids),
                         item.decision,
                         item.reviewerNote
